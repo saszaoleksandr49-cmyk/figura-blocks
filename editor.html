@@ -1,0 +1,106 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Figura Blocks</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#eef1f4,#1c2128);--p:light-dark(#fff,#262d36);--t:light-dark(#18202a,#e8edf2)}
+body{margin:0;background:var(--bg);color:var(--t);font:14px system-ui;height:100vh;display:flex;flex-direction:column}
+header{padding:8px;display:flex;gap:6px;flex-wrap:wrap}main{flex:1;display:grid;grid-template-columns:240px 1fr 250px;gap:8px;padding:0 8px 8px;min-height:0}
+section{background:var(--p);overflow:auto;padding:8px;border-radius:6px}
+.b{background:var(--c);color:#fff;border-radius:5px;padding:6px 8px;margin:4px 0;cursor:grab}
+.in{background:var(--p);color:var(--t);min-height:24px;margin-top:5px;padding:2px 6px;border-radius:4px}
+.sel{outline:3px solid var(--t)}textarea{width:100%;height:100%;box-sizing:border-box;font:13px monospace}
+input{width:100%;box-sizing:border-box}summary{font-weight:600;cursor:pointer}[hidden]{display:none!important}
+</style>
+<header><button data-v="ws">Блоки</button><button data-v="code">Lua-код</button><button data-v="libs">Библиотеки</button>
+<button id="save">Сохранить проект</button><label>Открыть <input type="file" id="open" accept=".json" style="width:190px"></label>
+<button id="exp">Скачать blocks.lua и библиотеки</button></header>
+<main><section id="pal"></section><section id="mid"><div id="ws" class="in" style="min-height:95%"></div><textarea id="code" hidden></textarea>
+<div id="libs" hidden><p><input type="file" id="imp" accept=".lua,.zip" multiple>
+<p><input id="url" placeholder="Ссылка GitHub на .lua или .zip (raw)"><button id="gh">Импортировать по ссылке</button>
+<p><button id="man">Добавить блок вручную</button><div id="list"></div></div></section><section id="prop"></section></main>
+<script>
+const $=i=>document.getElementById(i),COL={'События':'#b7791f','Логика':'#2b6cb0','Переменные':'#c05621','Функции':'#805ad5','Анимации':'#b83280','Модель':'#2f855a','Игрок':'#00798c','Физика':'#c53030','SquAPI':'#4c51bf','Библиотеки':'#555'};
+// [категория, название, шаблон, параметры, есть вложенные]
+const D={},add=(k,c,n,t,p='',box=t.includes('$C'))=>D[k]={c,n,t,p:p?p.split(';').map(x=>x.split('=')):[],box};
+add('tick','События','Каждый тик','function events.tick()\n$C\nend');
+add('render','События','Каждый кадр','function events.render(delta)\n$C\nend');
+add('init','События','При загрузке игрока','function events.entity_init()\n$C\nend');
+add('key','События','Клавиша (для всех игроков)','function pings.$1()\n$C\nend\ndo\n local k = keybinds:newKeybind("$1", "key.keyboard.$2")\n k.press = function() pings.$1() end\nend','имя=myKey;клавиша=v');
+add('wheel','События','Переключатель Action Wheel','function pings.$1(state)\n$C\nend\ndo\n local page = action_wheel:getCurrentPage()\n if not page then page = action_wheel:newPage() action_wheel:setPage(page) end\n page:newAction():title("$2"):item("$3"):setOnToggle(pings.$1)\nend','имя=myToggle;надпись=Мой переключатель;предмет=stick');
+add('if','Логика','Если','if $1 then\n$C\nend','условие=player:isSneaking()');
+add('else','Логика','Если не','if not ($1) then\n$C\nend','условие=player:isSneaking()');
+add('for','Логика','Повторить N раз','for i = 1, $1 do\n$C\nend','раз=3');
+add('while','Логика','Пока (до 1000 шагов)','do local n = 0\nwhile ($1) and n < 1000 do n = n + 1\n$C\nend end','условие=false');
+add('var','Переменные','Создать переменную','local $1 = $2','имя=x;значение=0');
+add('set','Переменные','Присвоить','$1 = $2','имя=x;значение=x + 1');
+add('fn','Функции','Моя функция','local function $1($2)\n$C\nend','имя=myFunc;аргументы=');
+add('call','Функции','Вызвать / свой Lua','$1','код=myFunc()');
+add('play','Анимации','Запустить анимацию','animations.model.$1:play()','анимация=blink');
+add('stop','Анимации','Остановить анимацию','animations.model.$1:stop()','анимация=blink');
+add('vis','Модель','Видимость части','models.model.$1:setVisible($2)','часть=root.torso;видна=true');
+add('rot','Модель','Повернуть часть','models.model.$1:setOffsetRot($2)','часть=root.torso.Head;x, y, z=0, 0, 0');
+add('van','Модель','Ванильная часть','vanilla_model.$1:setVisible($2)','часть=ARMOR;видна=false');
+add('pv','Игрок','Скорость в переменную','local $1 = player:getVelocity():length()','имя=speed');
+add('bar','Игрок','Текст над хотбаром','host:setActionbar($1)','текст="Привет"');
+const P='models.model.root.torso.Head',L='пределы (x, y, z: мин и макс)=';
+for(const[k,n]of[['swingOnHead','Физика на голове'],['swingOnBody','Физика на теле']])add(k,'Физика',n,`require("swinging_physics").${k}($1, $2, $3)`,`часть=${P}.puch;направление=0;${L}{-3,3,-3,3,-3,3}`);
+add('pirate','Физика','SwingPirate','require("swingpirate").SwingPhysics($1, "$2")',`часть=${P}.puch;пресет=default_head`);
+const S=(k,n,t,p)=>add(k,'SquAPI',n,'require("SquAPI").'+t,p);
+S('eye','Слежение глаза','eye:new($1, $2, $3, $4, $5)',`часть=${P}.eyes.left_eye;влево=0.25;вправо=0.75;вверх=0.2;вниз=0`);
+S('blink','Моргание','randimation:new(animations.model.$1)','анимация=blink');
+S('head','Плавная голова','smoothHead:new({$1}, $2, $3, $4, false)','часть=models.model.root.torso;сила=0.25;наклон=0.5;скорость=2');
+S('bounce','Покачивание при ходьбе','bounceWalk:new($1, $2)','часть=models.model.root;сила=0.1');
+add('fluid','SquAPI','В какой жидкости','local $1 = require("SquAssets").getFluid()','имя=fluid');
+
+let ws=[],libs={},custom=[],manual=null,sel=null,drag=null;
+const el=(t,p,txt,c)=>{const e=document.createElement(t);if(txt!=null)e.textContent=txt;if(c)e.className=c;p&&p.append(e);return e};
+const reg=b=>add(b.k,'Библиотеки',b.n,b.t,b.p);
+function gen(a){return a.map(b=>{const d=D[b.k];return d.t.replace(/\$(C|\d)/g,(m,i)=>i=='C'?gen(b.c).replace(/^/gm,' '):b.p[i-1])}).join('\n')}
+const has=(a,x)=>a===x||a.some(b=>has(b.c,x));
+function drop(z,list,i){z.ondragover=e=>{e.preventDefault();e.stopPropagation()};z.ondrop=e=>{e.preventDefault();e.stopPropagation();if(!drag)return;
+ if(drag.k){list.splice(i??list.length,0,{k:drag.k,p:D[drag.k].p.map(x=>x.slice(1).join('=')),c:[]})}
+ else{const{b,from}=drag;if(b.c===list||(D[b.k].box&&has(b.c,list)))return;let at=i??list.length;const o=from.indexOf(b);from.splice(o,1);if(from===list&&o<at)at--;list.splice(at,0,b)}
+ drag=null;manual=null;draw()}}
+function tree(list,z){list.forEach((b,i)=>{const d=D[b.k],e=el('div',z,d.n+'  '+b.p.join(', '),'b'+(b===sel?' sel':''));e.style.setProperty('--c',COL[d.c]);e.draggable=true;
+ e.ondragstart=ev=>{ev.stopPropagation();drag={b,from:list}};e.onclick=ev=>{ev.stopPropagation();sel=b;draw()};drop(e,list,i);
+ if(d.box){const inner=el('div',e,null,'in');drop(inner,b.c);tree(b.c,inner)}})}
+function draw(){$('ws').replaceChildren();tree(ws,$('ws'));if(!ws.length)el('p',$('ws'),'Перетащите сюда блок из списка слева.');
+ $('code').value=manual??gen(ws);const pr=$('prop');pr.replaceChildren();if(!sel){el('p',pr,'Нажмите на блок, чтобы настроить его.');return}
+ el('h3',pr,D[sel.k].n);D[sel.k].p.forEach((q,i)=>{el('label',pr,q[0]);const x=el('input',pr);x.value=sel.p[i];x.onchange=()=>{sel.p[i]=x.value;manual=null;draw()}});
+ el('button',pr,'Удалить блок').onclick=()=>{const rm=a=>{const i=a.indexOf(sel);i>=0?a.splice(i,1):a.forEach(b=>rm(b.c))};rm(ws);sel=null;manual=null;draw()}}
+function palette(){$('pal').replaceChildren();for(const c in COL){const s=el('details',$('pal'));s.open=true;el('summary',s,c);for(const k in D)if(D[k].c===c){const e=el('div',s,D[k].n,'b');e.style.setProperty('--c',COL[c]);e.draggable=true;e.ondragstart=()=>drag={k}}}
+ const l=$('list');l.replaceChildren();for(const f in libs){el('h3',l,f);el('div',l,libs[f].note)}}
+
+function analyze(file,src){const name=file.replace(/\.lua$/i,''),code=src.replace(/--\[\[[\s\S]*?\]\]/g,'').replace(/--.*$/gm,'');
+ const ret=(code.match(/\nreturn\s+(\w+)\s*$/)||[])[1],found=[],skip=[];
+ for(const m of code.matchAll(/(local\s+)?function\s+([\w.:]+)\s*\(([^)]*)\)|^[ \t]*([\w.]+)\s*=\s*function\s*\(([^)]*)\)/gm)){
+  const fn=m[2]||m[4],args=(m[3]??m[5]).split(',').map(s=>s.trim()).filter(Boolean);
+  if(/^(events|pings)\./.test(fn))continue;
+  let call;if(ret&&fn.startsWith(ret)&&/[.:]/.test(fn[ret.length]||''))call=`require("${name}")${fn.slice(ret.length)}`;
+  else if(!ret&&!m[1]&&!/[.:]/.test(fn))call=`require("${name}")\n${fn}`;
+  else{skip.push(fn);continue}
+  found.push({k:name+':'+fn,n:name+': '+fn,t:call+'('+args.map((a,i)=>'$'+(i+1)).slice(0,9).join(', ')+')',p:args.slice(0,9).map(a=>a+'=nil').join(';')})}
+ const deps=[...code.matchAll(/require\s*\(?\s*["']([^"']+)/g)].map(m=>m[1]);
+ return{found,skip,deps}}
+function addLib(file,src){file=file.split('/').pop();
+ const bad=src.match(/sendChat\w*|loadstring|\bload\s*\(|\bnet[.:]|\bfile:|host:\w*[Cc]lipboard/g);
+ if(!confirm(`Импортировать ${file}? Код не проверен и будет выполняться в Figura.`+(bad?'\nПодозрительные вызовы: '+[...new Set(bad)].join(', '):'')))return;
+ const a=analyze(file,src);a.found.forEach(b=>{custom=custom.filter(x=>x.k!==b.k).concat(b);reg(b)});
+ const miss=a.deps.filter(d=>!libs[d+'.lua']&&!/^(SquAPI|SquAssets|swinging_physics|swingpirate)$/.test(d));
+ libs[file]={src,note:`Блоков: ${a.found.length}. Зависимости: ${a.deps.join(', ')||'нет'}.`+(miss.length?` Не хватает: ${miss.join(', ')}.`:'')+(a.skip.length?` Не преобразованы (добавьте вручную): ${a.skip.join(', ')}.`:'')+(a.found.length?'':' Функции не найдены.')};palette()}
+async function unzip(buf){const v=new DataView(buf),u=new Uint8Array(buf);let e=buf.byteLength-22;while(e>=0&&v.getUint32(e,true)!==0x06054b50)e--;if(e<0)throw Error('это не ZIP');
+ let o=v.getUint32(e+16,true);for(let n=v.getUint16(e+10,true);n--;){const m=v.getUint16(o+10,true),size=v.getUint32(o+20,true),nl=v.getUint16(o+28,true),h=v.getUint32(o+42,true),name=new TextDecoder().decode(u.slice(o+46,o+46+nl));
+  o+=46+nl+v.getUint16(o+30,true)+v.getUint16(o+32,true);if(!/\.lua$/i.test(name))continue;const s=h+30+v.getUint16(h+26,true)+v.getUint16(h+28,true);let d=new Blob([u.slice(s,s+size)]);
+  if(m===8)d=await new Response(d.stream().pipeThrough(new DecompressionStream('deflate-raw'))).blob();addLib(name,await d.text())}}
+async function take(name,blob){/\.zip$/i.test(name)?await unzip(await blob.arrayBuffer()):addLib(name,await blob.text())}
+$('imp').onchange=async e=>{for(const f of e.target.files)try{await take(f.name,f)}catch(x){alert(f.name+': '+x.message)}};
+$('gh').onclick=async()=>{try{const u=$('url').value.replace('github.com','raw.githubusercontent.com').replace('/blob/','/'),r=await fetch(u);if(!r.ok)throw Error(r.status);await take(u.split('/').pop(),await r.blob())}catch(x){alert('Не удалось загрузить: '+x.message)}};
+$('man').onclick=()=>{const n=prompt('Название блока');if(!n)return;const t=prompt('Lua-код; $1, $2 — параметры','require("mylib").func($1)');if(!t)return;
+ const c=Math.max(0,...[...t.matchAll(/\$(\d)/g)].map(m=>+m[1]));const b={k:'man:'+n,n,t,p:Array.from({length:c},(_,i)=>'параметр '+(i+1)+'=0').join(';')};custom.push(b);reg(b);palette()};
+function dl(n,t){const a=el('a');a.href=URL.createObjectURL(new Blob([t]));a.download=n;a.click()}
+$('save').onclick=()=>dl('project.json',JSON.stringify({ws,libs,custom,manual}));
+$('open').onchange=async e=>{try{const j=JSON.parse(await e.target.files[0].text());if((j.manual||j.custom?.length||Object.keys(j.libs||{}).length)&&!confirm('В проекте есть сторонний или ручной код. Открывать только из доверенного источника. Продолжить?'))return;
+ (j.custom||[]).forEach(reg);const ok=a=>a.every(b=>D[b.k]&&ok(b.c));if(!ok(j.ws))throw Error('неизвестные блоки');({ws,libs={},custom=[],manual=null}=j);sel=null;palette();draw()}catch(x){alert('Проект не открыт: '+x.message)}};
+$('exp').onclick=()=>{dl('blocks.lua',$('code').value);for(const f in libs)dl(f,libs[f].src)};
+$('code').oninput=e=>manual=e.target.value;
+document.querySelectorAll('[data-v]').forEach(b=>b.onclick=()=>{for(const v of['ws','code','libs'])$(v).hidden=v!==b.dataset.v});
+palette();draw();
+</script></html>
