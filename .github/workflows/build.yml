@@ -15,17 +15,20 @@ jobs:
 
       - name: Проверить скрипты
         run: |
-          for f in avatar/*.lua; do
+          for f in *.lua; do
             echo "Проверяю $f"
             luac5.2 -p "$f"
           done
+
+      - name: Разложить по папкам
+        run: |
+          mkdir -p out/avatar out/examples
+          cp *.lua avatar.json out/avatar/
+          cp example.json out/examples/
+          cp editor.html README.md out/
 
       - name: Сохранить архив
         uses: actions/upload-artifact@v4
         with:
           name: figura-blocks
-          path: |
-            avatar
-            examples
-            editor.html
-            README.md
+          path: out/
